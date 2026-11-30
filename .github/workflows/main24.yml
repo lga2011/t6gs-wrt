@@ -308,7 +308,13 @@ jobs:
           device = """
           define Device/qihoo_360t6gs
               $(Device/nand)
-              $(Device/uimage-lzma-loader) DEVICE_VENDOR := Qihoo DEVICE_MODEL := 360 T6GS DEVICE_DTS := mt7621_qihoo_360t6gs IMAGE_SIZE := 125000k IMAGES += firmware.bin IMAGE/firmware.bin := append-kernel \vert{} pad-to $$(KERNEL_SIZE) | append-ubi | check-size
+              $(Device/uimage-lzma-loader)
+              DEVICE_VENDOR := Qihoo
+              DEVICE_MODEL := 360 T6GS
+              DEVICE_DTS := mt7621_qihoo_360t6gs
+              IMAGE_SIZE := 125000k
+              IMAGES += firmware.bin
+              IMAGE/firmware.bin := append-kernel | pad-to $$(KERNEL_SIZE) | append-ubi | check-size
               DEVICE_PACKAGES += kmod-mt7915e kmod-mt7915-firmware
           endef
           TARGET_DEVICES += qihoo_360t6gs
@@ -358,4 +364,245 @@ jobs:
           uci set wireless.cfg03001.mode='ap'
           uci set wireless.cfg03001.ssid='ChinaNet-6E28'
           uci set wireless.cfg03001.encryption='psk2+sae'
-          uci set wireless.cfg03001.key='1234567
+          uci set wireless.cfg03001.key='12345678'
+
+          # 配置 5G 无线
+          uci set wireless.cfg03002='wifi-iface'
+          uci set wireless.cfg03002.device='radio1'
+          uci set wireless.cfg03002.mode='ap'
+          uci set wireless.cfg03002.ssid='ChinaNet-6E28-5G'
+          uci set wireless.cfg03002.encryption='psk2+sae'
+          uci set wireless.cfg03002.key='12345678'
+
+          uci commit wireless
+          exit 0
+          EOF
+          chmod +x package/base-files/files/etc/uci-defaults/99-custom-settings
+
+      # 7. Configure Feeds
+      - name: Configure Feeds
+        working-directory: openwrt
+        run: |
+          if [ ! -f feeds.conf ]; then
+            if [ -f feeds.conf.default ]; then
+              cp feeds.conf.default feeds.conf
+            else
+              echo "src-git packages https://github.com/immortalwrt/packages.git" > feeds.conf
+              echo "src-git luci https://github.com/immortalwrt/luci.git" >> feeds.conf
+              echo "src-git routing https://github.com/immortalwrt/routing.git" >> feeds.conf
+              echo "src-git telephony https://github.com/immortalwrt/telephony.git" >> feeds.conf
+            fi
+          fi
+
+      # 8. Update feeds
+      - name: Update feeds
+        working-directory: openwrt
+        run: |
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+
+      # 9. Generate config
+      - name: Generate firmware configuration
+        working-directory: openwrt
+        run: |
+          cat > .config <<'EOF'
+
+          CONFIG_TARGET_ramips=y
+          CONFIG_TARGET_ramips_mt7621=y
+          CONFIG_TARGET_ramips_mt7621_DEVICE_qihoo_360t6gs=y
+
+          # Base system & core components
+          CONFIG_PACKAGE_base-files=y
+          CONFIG_PACKAGE_block-mount=y
+          CONFIG_PACKAGE_ca-bundle=y
+          CONFIG_PACKAGE_default-settings=y
+          CONFIG_PACKAGE_default-settings-chn=y
+          CONFIG_PACKAGE_dropbear=y
+          CONFIG_PACKAGE_openssh-sftp-server=y
+          CONFIG_PACKAGE_fstools=y
+          CONFIG_PACKAGE_libc=y
+          CONFIG_PACKAGE_libgcc=y
+          CONFIG_PACKAGE_libustream-openssl=y
+          CONFIG_PACKAGE_logd=y
+          CONFIG_PACKAGE_mtd=y
+          CONFIG_PACKAGE_netifd=y
+          CONFIG_PACKAGE_procd-ujail=y
+          CONFIG_PACKAGE_uci=y
+          CONFIG_PACKAGE_uclient-fetch=y
+          CONFIG_PACKAGE_urandom-seed=y
+          CONFIG_PACKAGE_urngd=y
+          CONFIG_PACKAGE_uboot-envtools=y
+
+          # Network & Firewall
+          CONFIG_PACKAGE_dnsmasq-full=y
+          CONFIG_PACKAGE_firewall4=y
+          CONFIG_PACKAGE_nftables=y
+          CONFIG_PACKAGE_kmod-nft-offload=y
+          CONFIG_PACKAGE_kmod-nf-nathelper=y
+          CONFIG_PACKAGE_kmod-nft-fullcone=y
+          CONFIG_PACKAGE_kmod-nft-socket=y
+          CONFIG_PACKAGE_kmod-nft-tproxy=y
+          CONFIG_PACKAGE_kmod-tun=y
+          CONFIG_PACKAGE_kmod-nft-nat=y
+          CONFIG_PACKAGE_kmod-mtk-hwnat=y
+
+          CONFIG_PACKAGE_ppp=y
+          CONFIG_PACKAGE_ppp-mod-pppoe=y
+          CONFIG_PACKAGE_odhcp6c=y
+          CONFIG_PACKAGE_odhcpd-ipv6only=y
+
+          # Hardware & WiFi
+          CONFIG_PACKAGE_kmod-crypto-hw-eip93=y
+          CONFIG_PACKAGE_kmod-gpio-button-hotplug=y
+          CONFIG_PACKAGE_kmod-leds-gpio=y
+          CONFIG_PACKAGE_kmod-mt7915e=y
+          CONFIG_PACKAGE_kmod-mt7915-firmware=y
+          CONFIG_PACKAGE_wpad-openssl=y
+
+          # LuCI & UI / Themes
+          CONFIG_PACKAGE_luci=y
+          CONFIG_PACKAGE_luci-ssl=y
+          CONFIG_PACKAGE_luci-theme-material=y
+          CONFIG_PACKAGE_luci-i18n-base-zh-cn=y
+          CONFIG_PACKAGE_luci-i18n-firewall-zh-cn=y
+
+          # Added Tools & LuCI Apps
+          CONFIG_PACKAGE_bash=y
+          CONFIG_PACKAGE_btop=y
+          CONFIG_PACKAGE_curl=y
+          CONFIG_PACKAGE_wget-ssl=y
+          CONFIG_PACKAGE_nano=y
+          CONFIG_PACKAGE_ethtool=y
+          CONFIG_PACKAGE_iperf3=y
+          CONFIG_PACKAGE_ttyd=y
+          CONFIG_PACKAGE_nlbwmon=y
+          CONFIG_PACKAGE_autocore=y
+          CONFIG_PACKAGE_luci-i18n-upnp=y
+          CONFIG_PACKAGE_luci-i18n-upnp-zh-cn=y
+          CONFIG_PACKAGE_miniupnpd-nftables=y
+
+          CONFIG_PACKAGE_luci-app-ttyd=y
+          CONFIG_PACKAGE_luci-i18n-ttyd-zh-cn=y
+          CONFIG_PACKAGE_luci-app-filebrowser=y
+          CONFIG_PACKAGE_luci-i18n-filebrowser-zh-cn=y
+
+          EOF
+
+          make defconfig
+
+      # 10. Verify configuration
+      - name: Verify T6GS configuration
+        working-directory: openwrt
+        run: |
+          echo "===== Target ====="
+          grep 'CONFIG_TARGET_ramips_mt7621_DEVICE_qihoo_360t6gs=y' .config
+
+          echo "===== Package selection ====="
+          for pkg in \
+            dnsmasq-full \
+            default-settings-chn \
+            kmod-mt7915e \
+            kmod-mt7915-firmware \
+            luci \
+            luci-ssl \
+            luci-theme-material \
+            btop \
+            ttyd \
+            autocore
+          do
+            if grep -qx "CONFIG_PACKAGE_${pkg}=y" .config; then
+              echo "[OK] $pkg"
+            else
+              echo "[WARNING] $pkg unavailable or not selected"
+            fi
+          done
+
+          grep -q \
+            'CONFIG_TARGET_ramips_mt7621_DEVICE_qihoo_360t6gs=y' \
+            .config || exit 1
+
+          cp .config .config.build
+
+      # 11. Download source packages
+      - name: Download packages
+        working-directory: openwrt
+        run: |
+          make download -j8
+
+      # 12. Compile
+      - name: Compile ImmortalWrt
+        working-directory: openwrt
+        run: |
+          echo "===== Build started ====="
+          date
+          make -j$(nproc) V=s
+          echo "===== Build completed ====="
+          date
+
+      # 13. Verify images & rename factory bin
+      - name: Verify firmware
+        working-directory: openwrt
+        run: |
+          DIR=bin/targets/ramips/mt7621
+          test -d "$DIR"
+          echo "===== Generated images ====="
+          ls -lh "$DIR"
+
+          # 1. 查找并验证 initramfs 内核镜像
+          INITRAMFS_RAW=$(find "$DIR" -maxdepth 1 -name '*qihoo_360t6gs*initramfs-kernel.bin' -print -quit)
+          if [ -z "$INITRAMFS_RAW" ] || [ ! -s "$INITRAMFS_RAW" ]; then
+            echo "Missing initramfs-kernel.bin"
+            exit 1
+          fi
+
+          # 2. 查找并重命名 factory 镜像
+          RAW_FACTORY=$(find "$DIR" -maxdepth 1 -name '*qihoo_360t6gs*squashfs-firmware.bin' -print -quit)
+          if [ -z "$RAW_FACTORY" ] || [ ! -s "$RAW_FACTORY" ]; then
+            echo "Missing squashfs-firmware.bin"
+            exit 1
+          fi
+          FACTORY_NAME="immortalwrt-ramips-mt7621-qihoo_360t6gs-squashfs-factory.bin"
+          mv "$RAW_FACTORY" "$DIR/$FACTORY_NAME"
+
+          # 3. 查找并验证 sysupgrade 镜像
+          SYSUPGRADE=$(find "$DIR" -maxdepth 1 -name '*qihoo_360t6gs*sysupgrade.bin' -print -quit)
+          if [ -z "$SYSUPGRADE" ] || [ ! -s "$SYSUPGRADE" ]; then
+            echo "Missing T6GS sysupgrade image"
+            exit 1
+          fi
+
+          echo "[OK] $(basename "$INITRAMFS_RAW")"
+          echo "[OK] $FACTORY_NAME"
+          echo "[OK] $(basename "$SYSUPGRADE")"
+
+          cd "$DIR"
+          sha256sum \
+            "$(basename "$INITRAMFS_RAW")" \
+            "$FACTORY_NAME" \
+            "$(basename "$SYSUPGRADE")" > sha256sums.txt
+
+          echo "===== SHA256 ====="
+          cat sha256sums.txt
+
+      # 14. Upload firmware
+      - name: Upload T6GS firmware
+        uses: actions/upload-artifact@v4
+        with:
+          name: ImmortalWrt-24.10.7-360T6GS-MT7621
+          path: |
+            openwrt/bin/targets/ramips/mt7621/
+          if-no-files-found: error
+          compression-level: 6
+          retention-days: 30
+
+      # 15. Upload config
+      - name: Upload build configuration
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: T6GS-Build-Config
+          path: |
+            openwrt/.config
+            openwrt/.config.build
+          if-no-files-found: ignore
+          retention-days: 7
