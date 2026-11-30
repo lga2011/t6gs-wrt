@@ -419,6 +419,8 @@ jobs:
           CONFIG_PACKAGE_libc=y
           CONFIG_PACKAGE_libgcc=y
           CONFIG_PACKAGE_libustream-openssl=y
+          # CONFIG_PACKAGE_libustream-mbedtls is not set
+          # CONFIG_PACKAGE_libustream-wolfssl is not set
           CONFIG_PACKAGE_logd=y
           CONFIG_PACKAGE_mtd=y
           CONFIG_PACKAGE_netifd=y
@@ -486,6 +488,33 @@ jobs:
           EOF
 
           make defconfig
+
+      # 9.5 Force and verify a single libustream SSL backend
+      - name: Fix libustream SSL backend conflict
+        working-directory: openwrt
+        run: |
+          set -e
+          ./scripts/config -d PACKAGE_libustream-mbedtls
+          ./scripts/config -d PACKAGE_libustream-wolfssl
+          ./scripts/config -e PACKAGE_libustream-openssl
+          make defconfig
+
+          echo "===== libustream backend selection ====="
+          grep -E '^CONFIG_PACKAGE_libustream-(openssl|mbedtls|wolfssl)=y$' .config || true
+
+          if grep -qx 'CONFIG_PACKAGE_libustream-mbedtls=y' .config; then
+            echo "[ERROR] mbedTLS backend remains enabled"
+            exit 1
+          fi
+          if grep -qx 'CONFIG_PACKAGE_libustream-wolfssl=y' .config; then
+            echo "[ERROR] wolfSSL backend remains enabled"
+            exit 1
+          fi
+          if ! grep -qx 'CONFIG_PACKAGE_libustream-openssl=y' .config; then
+            echo "[ERROR] OpenSSL backend is not enabled"
+            exit 1
+          fi
+          echo "[OK] OpenSSL backend selected"
 
       # 10. Verify configuration
       - name: Verify T6GS configuration
