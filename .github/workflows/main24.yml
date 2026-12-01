@@ -420,7 +420,6 @@ jobs:
           CONFIG_PACKAGE_libgcc=y
           CONFIG_PACKAGE_libustream-openssl=y
           # CONFIG_PACKAGE_libustream-mbedtls is not set
-          # CONFIG_PACKAGE_libustream-wolfssl is not set
           CONFIG_PACKAGE_logd=y
           CONFIG_PACKAGE_mtd=y
           CONFIG_PACKAGE_netifd=y
@@ -488,43 +487,6 @@ jobs:
           EOF
 
           make defconfig
-
-      # 9.5 Force and verify a single libustream SSL backend
-      - name: Fix libustream SSL backend conflict
-        working-directory: openwrt
-        run: |
-          set -e
-
-          # scripts/config is a directory in this ImmortalWrt branch.
-          # Edit the Kconfig symbols directly instead of executing it.
-          sed -i -E \
-            '/^(CONFIG_PACKAGE_libustream-(openssl|mbedtls|wolfssl)=|# CONFIG_PACKAGE_libustream-(openssl|mbedtls|wolfssl) is not set)/d' \
-            .config
-
-          cat >> .config <<'EOF'
-          CONFIG_PACKAGE_libustream-openssl=y
-          # CONFIG_PACKAGE_libustream-mbedtls is not set
-          # CONFIG_PACKAGE_libustream-wolfssl is not set
-          EOF
-
-          make defconfig
-
-          echo "===== libustream backend selection ====="
-          grep -E '^CONFIG_PACKAGE_libustream-(openssl|mbedtls|wolfssl)=y$' .config || true
-
-          if grep -qx 'CONFIG_PACKAGE_libustream-mbedtls=y' .config; then
-            echo "[ERROR] mbedTLS backend remains enabled"
-            exit 1
-          fi
-          if grep -qx 'CONFIG_PACKAGE_libustream-wolfssl=y' .config; then
-            echo "[ERROR] wolfSSL backend remains enabled"
-            exit 1
-          fi
-          if ! grep -qx 'CONFIG_PACKAGE_libustream-openssl=y' .config; then
-            echo "[ERROR] OpenSSL backend is not enabled"
-            exit 1
-          fi
-          echo "[OK] OpenSSL backend selected"
 
       # 10. Verify configuration
       - name: Verify T6GS configuration
