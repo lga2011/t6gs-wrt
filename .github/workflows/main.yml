@@ -326,8 +326,8 @@ jobs:
           print("T6GS device definition registered.")
           PY
 
-      # 6. 底层直接修改源码默认 IP 为 192.168.2.1，并配置 material 主题及 Wi-Fi (mixed WPA2/WPA3 PSK, SAE)
-      - name: Patch Default IP, material Theme and Wireless Setup
+      # 6. 底层直接修改源码默认 IP 为 192.168.2.1，并配置 material 主题、ChinaNet-MAC后4位减1 SSID 与默认启用 upnpd
+      - name: Patch Default IP, material Theme, Wireless Setup and UPnP
         working-directory: openwrt
         run: |
           # 6.1 从底层直接修改 config_generate，将默认 IP 固化为 192.168.2.1
@@ -343,28 +343,96 @@ jobs:
               print("[ERROR] config_generate not found!")
           PY
 
-          # 6.2 编写 uci-defaults 脚本配置 material 主题与 Wi-Fi 名称、密码、混合加密
+          # 6.2 编写 uci-defaults 脚本配置 material 主题、ChinaNet SSID (MAC后4位减1) 与默认启用 upnpd
           mkdir -p package/base-files/files/etc/uci-defaults
           cat > package/base-files/files/etc/uci-defaults/99-custom-settings << 'EOF'
           #!/bin/sh
 
+          # SSID 品牌前缀
+          SSID_PREFIX="ChinaNet"
+          # 2.4G 无线对应 phy 名称
+          PHY_2G="phy0"
+          # 5G 无线对应 phy 名称
+          PHY_5G="phy1"
+
+          # 获取指定无线 phy 或接口的 MAC 后 4 位（十六进制）并执行减 1 操作
+          get_mac_suffix_minus_one() {
+            # 目标无线物理设备名
+            TARGET_PHY="$1"
+            # 备用网络接口名
+            FALLBACK_IF="$2"
+            # 原始 MAC 字符串
+            RAW_MAC=""
+
+            if [ -n "$TARGET_PHY" ] && [ -r "/sys/class/ieee80211/${TARGET_PHY}/macaddress" ]; then
+              RAW_MAC=$(cat "/sys/class/ieee80211/${TARGET_PHY}/macaddress" 2>/dev/null)
+            fi
+
+            if [ -z "$RAW_MAC" ] && [ -n "$FALLBACK_IF" ] && [ -r "/sys/class/net/${FALLBACK_IF}/address" ]; then
+              RAW_MAC=$(cat "/sys/class/net/${FALLBACK_IF}/address" 2>/dev/null)
+            fi
+
+            if [ -z "$RAW_MAC" ]; then
+              RAW_MAC=$(cat /sys/class/net/eth0/address 2>/dev/null)
+            fi
+
+            # 去掉冒号，截取末尾 4 个十六进制字符并转为大写
+            HEX_TAIL=$(printf '%s' "$RAW_MAC" | tr -d ':' | tail -c 5 | tr 'a-z' 'A-Z')
+
+            # 若读取失败或为空，默认使用 6E29（减 1 后为 6E28）
+            if [ -z "$HEX_TAIL" ]; then
+              HEX_TAIL="6E29"
+            fi
+
+            # 将 4 位十六进制转换为十进制整数
+            DEC_VAL=$(printf '%d' "0x${HEX_TAIL}" 2>/dev/null || printf '28201')
+
+            # 执行减 1（0x0000 减 1 回绕至 0xFFFF 即 65535）
+            if [ "$DEC_VAL" -le 0 ]; then
+              DEC_MINUS_ONE=65535
+            else
+              DEC_MINUS_ONE=$((DEC_VAL - 1))
+            fi
+
+            # 格式化为 4 位大写十六进制字符串
+            printf '%04X' "$DEC_MINUS_ONE"
+          }
+
+          # 2.4G 频段 MAC 后 4 位减 1
+          SUFFIX_2G=$(get_mac_suffix_minus_one "$PHY_2G" "wlan0")
+          # 5G 频段 MAC 后 4 位减 1
+          SUFFIX_5G=$(get_mac_suffix_minus_one "$PHY_5G" "wlan1")
+
+          # 2.4G SSID：ChinaNet-MAC后4位(减1)
+          SSID_2G="${SSID_PREFIX}-${SUFFIX_2G}"
+          # 5G SSID：ChinaNet-MAC后4位(减1)-5G
+          SSID_5G="${SSID_PREFIX}-${SUFFIX_5G}-5G"
+
           # 强制将默认后台主题设置为 material
           uci set luci.main.mediaurlbase='/luci-static/material'
-          uci set upnpd.config.enabled='1'
           uci commit luci
 
-          # 自动配置无线 Wi-Fi 名称、密码与混合加密方式 (mixed WPA2/WPA3 PSK, SAE)
+          # 默认启用 upnpd 服务（兼容 miniupnpd / miniupnpd-nftables 的 upnpd 配置）
+          if [ -f /etc/config/upnpd ]; then
+            uci set upnpd.config.enabled='1' 2>/dev/null || true
+            uci commit upnpd 2>/dev/null || true
+          fi
+          if [ -x /etc/init.d/miniupnpd ]; then
+            /etc/init.d/miniupnpd enable 2>/dev/null || true
+          fi
+
+          # 自动启用双频无线
           uci set wireless.radio0.disabled='0'
           uci set wireless.radio1.disabled='0'
 
-          uci delete wireless.default_radio0 2>/dev/null
-          uci delete wireless.default_radio1 2>/dev/null
+          uci delete wireless.default_radio0 2>/dev/null || true
+          uci delete wireless.default_radio1 2>/dev/null || true
 
           # 配置 2.4G 无线
           uci set wireless.cfg03001='wifi-iface'
           uci set wireless.cfg03001.device='radio0'
           uci set wireless.cfg03001.mode='ap'
-          uci set wireless.cfg03001.ssid='ChinaNet-6E28'
+          uci set wireless.cfg03001.ssid="$SSID_2G"
           uci set wireless.cfg03001.encryption='psk2+sae'
           uci set wireless.cfg03001.key='12345678'
 
@@ -372,7 +440,7 @@ jobs:
           uci set wireless.cfg03002='wifi-iface'
           uci set wireless.cfg03002.device='radio1'
           uci set wireless.cfg03002.mode='ap'
-          uci set wireless.cfg03002.ssid='ChinaNet-6E28-5G'
+          uci set wireless.cfg03002.ssid="$SSID_5G"
           uci set wireless.cfg03002.encryption='psk2+sae'
           uci set wireless.cfg03002.key='12345678'
 
@@ -511,7 +579,7 @@ jobs:
             kmod-mt7915-firmware \
             luci \
             luci-ssl \
-            luci-theme-argon \
+            luci-theme-material \
             btop \
             ttyd \
             autocore
